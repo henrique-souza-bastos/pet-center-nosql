@@ -466,14 +466,14 @@ else:
 
                 botao_sim, botao_nao = st.columns(2)
                 with botao_sim:
-                    if st.button("✅ Aceitar", key=f"ok_{pedido['_id']}",
+                    if st.button("✅ Aceitar", key=f"ok_{pedido['evento_id']}",
                                  type="primary", use_container_width=True):
-                        if mudar_status(pedido["_id"], "Confirmado"):
+                        if mudar_status(pedido["evento_id"], "Confirmado"):
                             st.rerun()
                 with botao_nao:
-                    if st.button("❌ Recusar", key=f"no_{pedido['_id']}",
+                    if st.button("❌ Recusar", key=f"no_{pedido['evento_id']}",
                                  use_container_width=True):
-                        if mudar_status(pedido["_id"], "Cancelado"):
+                        if mudar_status(pedido["evento_id"], "Cancelado"):
                             st.rerun()
 
     with aba_agenda:

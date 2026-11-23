@@ -60,19 +60,20 @@ Duas regras que a **API** garante, para o formulário não conseguir burlar:
 
 ## 🗂️ Modelo de Dados
 
-**Banco:** `patinhas_carinho` · **Coleções:** `tutores`, `prestadores`, `eventos`
+**Banco:** `patinhas_carinho` · **Coleções:** `tutores`, `prestadores`
 
-A modelagem segue o princípio do banco de documentos: o que **pertence** a uma entidade e é lido junto com ela fica **embutido**; o que é **compartilhado** ou representa uma **transação** fica em coleção separada, com **referências**.
+A modelagem segue o princípio do banco de documentos: o que é lido junto fica **embutido** no mesmo documento. Cada evento é **duplicado**: uma cópia fica no tutor e outra no prestador, ligadas pelo mesmo `evento_id`. Assim, cada perfil lê seus agendamentos e as agregações rodam sem juntar coleções (`$lookup`).
 
 | Coleção | O que guarda | Decisão de modelagem |
 |---|---|---|
-| `tutores` | Dados do tutor + array **`pets`** embutido | O pet pertence a um único tutor e é sempre lido junto dele → **embutido** |
-| `prestadores` | Dados do prestador + array **`servicos_oferecidos`** embutido | A oferta só existe dentro do prestador e carrega as restrições dela → **embutido** |
-| `eventos` | Cada contratação (passeio/hospedagem) | É uma transação que cresce sem limite e liga duas entidades → **coleção separada com referências** |
+| `tutores` | Dados do tutor + arrays **`pets`** e **`eventos`** embutidos | O pet pertence a um único tutor; o tutor sempre consulta os próprios agendamentos → **embutidos** |
+| `prestadores` | Dados do prestador + arrays **`servicos_oferecidos`** e **`eventos`** embutidos | A oferta só existe dentro do prestador; o faturamento e a popularidade dos serviços saem dos eventos dele → **embutidos** |
 
-### 1. `tutores` (com pets embutidos)
+Como o evento existe em dois lugares, a API grava as duas cópias ao criar um agendamento e atualiza as duas quando o status muda. Cada documento do MongoDB tem limite de 16 MB, o que comporta milhares de eventos por tutor ou prestador.
 
-**Tutor:** `usuario` (nome de login, único), `nome`, `endereco`, `telefone`, `data_nascimento`
+### 1. `tutores` (com pets e eventos embutidos)
+
+**Tutor:** `usuario` (nome de login, único), `nome`, `endereco`, `telefone`, `data_nascimento`, `eventos` (ver item 3)
 **Cada pet do array `pets`:** `pet_id`, `nome`, `especie`, `raca`, `peso_kg`, `porte`, `data_nascimento` (objeto com `data` e `tipo`: "Exata" ou "Aproximada"), `possui_alergia`, `detalhes_alergia`, `qtde_passeios_dia` (1, 2 ou 3), `observacoes`
 
 ```json
@@ -101,9 +102,9 @@ A modelagem segue o princípio do banco de documentos: o que **pertence** a uma 
 }
 ```
 
-### 2. `prestadores` (com catálogo de serviços embutido)
+### 2. `prestadores` (com catálogo de serviços e eventos embutidos)
 
-**Prestador:** `usuario` (nome de login, único), `nome`, `endereco`, `telefone`, `data_nascimento`, `tipos_servicos_gerais` ("Passeio", "Hospedagem" ou "Ambos")
+**Prestador:** `usuario` (nome de login, único), `nome`, `endereco`, `telefone`, `data_nascimento`, `tipos_servicos_gerais` ("Passeio", "Hospedagem" ou "Ambos"), `eventos` (ver item 3)
 **Cada serviço do array `servicos_oferecidos`:** `servico_id`, `tipo`, `especies_aceitas`, `portes_aceitos`, `valor`, `aceita_animais_com_alergia_doenca`, mais `tempo_duracao` (quando é **Passeio**) ou `max_diarias`, de 1 a 10 (quando é **Hospedagem**).
 
 > No **passeio**, `valor` é o preço do passeio. Na **hospedagem**, `valor` é o preço da **diária** e `max_diarias` é quantas diárias o prestador tem disponíveis — o tutor escolhe quantas quer e o total é calculado pelo sistema.
@@ -140,7 +141,9 @@ A modelagem segue o princípio do banco de documentos: o que **pertence** a uma 
 }
 ```
 
-### 3. `eventos` (agendamentos, com referências + snapshot)
+### 3. `eventos` (array embutido no tutor e no prestador)
+
+Cada item do array `eventos` é um agendamento. O mesmo evento aparece no tutor e no prestador, com o mesmo `evento_id`.
 
 **Campos:** `evento_id`, `tipo_evento`, `status`, `data_inicio`, `data_fim`, `qtde_diarias` (só hospedagem), `valor_total`
 
@@ -168,7 +171,7 @@ A modelagem segue o princípio do banco de documentos: o que **pertence** a uma 
 }
 ```
 
-**Por que o snapshot?** Para listar o histórico (“quais passeios o Rex já fez?”) sem precisar buscar em `tutores` e `prestadores` a cada linha. Em troca, se um nome mudar depois, o snapshot guarda o nome antigo — o que é justamente o desejado num registro histórico.
+**Por que o snapshot?** Para listar o histórico (“quais passeios o Rex já fez?”) sem precisar buscar o nome do prestador ou do tutor no outro documento. Em troca, se um nome mudar depois, o snapshot guarda o nome antigo — o que é justamente o desejado num registro histórico.
 
 ---
 
@@ -254,7 +257,7 @@ Streamlit (formulário)  →  FastAPI (API)  →  MongoDB Atlas (banco)
 
 **Enunciado:** implementar 2 funcionalidades úteis para o sistema, com pipelines bem diferentes.
 
-Um **pipeline de agregação** é uma "linha de montagem" dentro do MongoDB: os documentos de uma coleção passam por etapas em sequência (filtrar, abrir arrays, juntar com outra coleção, agrupar, ordenar) e a saída de uma etapa é a entrada da próxima. O trabalho é feito pelo banco, não pelo Python.
+Um **pipeline de agregação** é uma "linha de montagem" dentro do MongoDB: os documentos de uma coleção passam por etapas em sequência (filtrar, abrir arrays, calcular, agrupar, ordenar) e a saída de uma etapa é a entrada da próxima. O trabalho é feito pelo banco, não pelo Python.
 
 Os dois pipelines estão no arquivo [`A2/consultas.py`](A2/consultas.py).
 
@@ -262,9 +265,9 @@ Os dois pipelines estão no arquivo [`A2/consultas.py`](A2/consultas.py).
 |---|---|---|
 | **O que é** | Serviços compatíveis com o meu pet | Painel de faturamento |
 | **Para quem** | Tutor | Prestador |
-| **Coleção de partida** | `prestadores` | `eventos` |
-| **Ideia central** | Abrir um array embutido e **juntar** com outra coleção | **Agrupar** e calcular totais por período |
-| **Etapas** | `$unwind` → `$match` → `$lookup` → `$addFields` → `$sort` → `$project` | `$match` → `$group` → `$sort` → `$project` |
+| **Coleção de partida** | `prestadores` | `prestadores` |
+| **Ideia central** | Abrir o catálogo, filtrar e **contar** os eventos de cada serviço | Abrir os eventos e **agrupar** totais por período |
+| **Etapas** | `$unwind` → `$match` → `$addFields` (`$filter` + `$size`) → `$sort` → `$project` | `$match` → `$unwind` → `$match` → `$group` → `$sort` → `$project` |
 
 ### Funcionalidade 1 — Serviços compatíveis com o meu pet
 
@@ -274,8 +277,7 @@ Os dois pipelines estão no arquivo [`A2/consultas.py`](A2/consultas.py).
 |---|---|
 | `$unwind` | "Abre" o array `servicos_oferecidos`: um prestador com 3 serviços vira 3 documentos, um por serviço |
 | `$match` | Mantém só os serviços que aceitam a espécie e o porte do pet e, se o pet tem alergia/doença, só os que aceitam essa condição |
-| `$lookup` | Junta com a coleção `eventos`, trazendo os eventos **concluídos** de cada serviço (o "join" do MongoDB) |
-| `$addFields` | Cria o campo `vezes_contratado` com o tamanho da lista trazida pelo `$lookup` |
+| `$addFields` | Cria o campo `vezes_contratado`: o `$filter` separa, nos eventos do próprio prestador, os **concluídos** daquele serviço, e o `$size` conta quantos são |
 | `$sort` | Mais contratados primeiro; no empate, o mais barato |
 | `$project` | Monta a resposta no mesmo formato da vitrine `/servicos` |
 
@@ -285,7 +287,9 @@ Os dois pipelines estão no arquivo [`A2/consultas.py`](A2/consultas.py).
 
 | Etapa | O que faz |
 |---|---|
-| `$match` | Mantém só os eventos do prestador com status **Concluído** (pendente, confirmado e cancelado não são receita) |
+| `$match` | Seleciona o documento do prestador |
+| `$unwind` | "Abre" o array `eventos`: cada evento vira um documento |
+| `$match` | Mantém só os eventos com status **Concluído** (pendente, confirmado e cancelado não são receita) |
 | `$group` | Agrupa por mês (`$dateToString` transforma a data em `"2026-10"`) e por tipo; calcula `$sum` (faturamento e quantidade) e `$avg` (ticket médio) |
 | `$sort` | Ordem cronológica e, dentro do mês, por tipo |
 | `$project` | Organiza os campos da resposta e arredonda o ticket médio |

@@ -18,14 +18,14 @@ def servicos_compativeis(pet):
     pipeline = [
         {"$unwind": "$servicos_oferecidos"},
         {"$match": {"$and": condicoes}},
-        {"$lookup": {
-            "from": "eventos",
-            "localField": "servicos_oferecidos.servico_id",
-            "foreignField": "servico_id",
-            "pipeline": [{"$match": {"status": "Concluído"}}],
-            "as": "contratacoes",
-        }},
-        {"$addFields": {"vezes_contratado": {"$size": "$contratacoes"}}},
+        {"$addFields": {"vezes_contratado": {"$size": {"$filter": {
+            "input": {"$ifNull": ["$eventos", []]},
+            "as": "evento",
+            "cond": {"$and": [
+                {"$eq": ["$$evento.servico_id", "$servicos_oferecidos.servico_id"]},
+                {"$eq": ["$$evento.status", "Concluído"]},
+            ]},
+        }}}}},
         {"$sort": {"vezes_contratado": -1, "servicos_oferecidos.valor": 1}},
         {"$project": {
             "_id": 0,
@@ -48,15 +48,17 @@ def servicos_compativeis(pet):
 
 def faturamento_prestador(prestador_id):
     pipeline = [
-        {"$match": {"prestador_id": prestador_id, "status": "Concluído"}},
+        {"$match": {"_id": prestador_id}},
+        {"$unwind": "$eventos"},
+        {"$match": {"eventos.status": "Concluído"}},
         {"$group": {
             "_id": {
-                "mes": {"$dateToString": {"format": "%Y-%m", "date": "$data_inicio"}},
-                "tipo": "$tipo_evento",
+                "mes": {"$dateToString": {"format": "%Y-%m", "date": "$eventos.data_inicio"}},
+                "tipo": "$eventos.tipo_evento",
             },
             "quantidade": {"$sum": 1},
-            "faturamento": {"$sum": "$valor_total"},
-            "ticket_medio": {"$avg": "$valor_total"},
+            "faturamento": {"$sum": "$eventos.valor_total"},
+            "ticket_medio": {"$avg": "$eventos.valor_total"},
         }},
         {"$sort": {"_id.mes": 1, "_id.tipo": 1}},
         {"$project": {
@@ -68,4 +70,19 @@ def faturamento_prestador(prestador_id):
             "ticket_medio": {"$round": ["$ticket_medio", 2]},
         }},
     ]
-    return list(banco["eventos"].aggregate(pipeline))
+    return list(banco["prestadores"].aggregate(pipeline))
+
+
+def listar_eventos(colecao, dono_id=None, status=None):
+    pipeline = []
+    if dono_id:
+        pipeline.append({"$match": {"_id": dono_id}})
+    pipeline.append({"$unwind": "$eventos"})
+    if status:
+        pipeline.append({"$match": {"eventos.status": status}})
+    pipeline += [
+        {"$replaceRoot": {"newRoot": "$eventos"}},
+        {"$sort": {"data_inicio": 1}},
+        {"$limit": 100},
+    ]
+    return list(banco[colecao].aggregate(pipeline))

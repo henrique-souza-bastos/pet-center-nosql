@@ -233,10 +233,15 @@ def solicitar_evento(pedido: EventoSolicitacao):
         },
     }
     try:
-        resultado = banco["eventos"].insert_one(documento)
+        banco["prestadores"].update_one(
+            {"_id": prestador["_id"]}, {"$push": {"eventos": documento}}
+        )
+        banco["tutores"].update_one(
+            {"_id": tutor["_id"]}, {"$push": {"eventos": documento}}
+        )
         return {
             "mensagem": "Solicitação enviada! Aguarde o prestador aceitar.",
-            "id": str(resultado.inserted_id),
+            "id": str(documento["evento_id"]),
             "valor_total": valor_total,
         }
     except Exception as erro:
@@ -249,14 +254,13 @@ def listar_eventos(
     prestador_id: Optional[str] = None,
     status: Optional[str] = None,
 ):
-    filtro = {}
     if tutor_id:
-        filtro["tutor_id"] = _id_valido(tutor_id)
-    if prestador_id:
-        filtro["prestador_id"] = _id_valido(prestador_id)
-    if status:
-        filtro["status"] = status
-    return _limpar(list(banco["eventos"].find(filtro).sort("data_inicio", 1).limit(100)))
+        eventos = consultas.listar_eventos("tutores", _id_valido(tutor_id), status)
+    elif prestador_id:
+        eventos = consultas.listar_eventos("prestadores", _id_valido(prestador_id), status)
+    else:
+        eventos = consultas.listar_eventos("prestadores", None, status)
+    return _limpar(eventos)
 
 
 @app.patch("/eventos/{evento_id}/status")
@@ -266,12 +270,12 @@ def atualizar_status(evento_id: str, atualizacao: AtualizacaoStatus):
             status_code=400,
             detail=f"Status inválido. Use um destes: {', '.join(STATUS_EVENTO)}",
         )
-    resultado = banco["eventos"].update_one(
-        {"_id": _id_valido(evento_id)},
-        {"$set": {"status": atualizacao.status}},
-    )
+    id_evento = _id_valido(evento_id)
+    alteracao = {"$set": {"eventos.$.status": atualizacao.status}}
+    resultado = banco["prestadores"].update_one({"eventos.evento_id": id_evento}, alteracao)
     if resultado.matched_count == 0:
         raise HTTPException(status_code=404, detail="Evento não encontrado")
+    banco["tutores"].update_one({"eventos.evento_id": id_evento}, alteracao)
     return {"mensagem": f"Evento agora está como '{atualizacao.status}'."}
 
 

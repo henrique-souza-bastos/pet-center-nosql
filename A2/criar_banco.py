@@ -4,8 +4,9 @@ from bson import ObjectId
 
 from database import banco
 
-COLECOES = ["tutores", "prestadores", "eventos"]
-COLECOES_ANTIGAS = ["pets", "visitas"]
+COLECOES = ["tutores", "prestadores"]
+COLECOES_ANTIGAS = ["pets", "visitas", "eventos"]
+STATUS = ["Solicitado", "Confirmado", "Em Andamento", "Concluído", "Cancelado"]
 
 
 def data(texto):
@@ -314,6 +315,11 @@ eventos += [
     evento_extra("Solicitado", "2026-11-28 18:00", bruno_id, patas_id, patas_passeio45, thor_id, 30.0, minutos=45),
 ]
 
+for tutor in tutores:
+    tutor["eventos"] = [e for e in eventos if e["tutor_id"] == tutor["_id"]]
+for prestador in prestadores:
+    prestador["eventos"] = [e for e in eventos if e["prestador_id"] == prestador["_id"]]
+
 
 def limpar_banco():
     for nome in COLECOES + COLECOES_ANTIGAS:
@@ -321,13 +327,24 @@ def limpar_banco():
 
 
 def criar_colecoes():
+    schema_eventos = {
+        "bsonType": "array",
+        "items": {
+            "bsonType": "object",
+            "required": ["evento_id", "tipo_evento", "status", "tutor_id", "prestador_id"],
+            "properties": {
+                "tipo_evento": {"enum": ["Passeio", "Hospedagem"]},
+                "status": {"enum": STATUS},
+            },
+        },
+    }
     banco.create_collection(
         "tutores",
         validator={
             "$jsonSchema": {
                 "bsonType": "object",
                 "required": ["usuario", "nome", "telefone"],
-                "properties": {"pets": {"bsonType": "array"}},
+                "properties": {"pets": {"bsonType": "array"}, "eventos": schema_eventos},
             }
         },
     )
@@ -337,24 +354,9 @@ def criar_colecoes():
             "$jsonSchema": {
                 "bsonType": "object",
                 "required": ["usuario", "nome", "tipos_servicos_gerais"],
-                "properties": {"servicos_oferecidos": {"bsonType": "array"}},
-            }
-        },
-    )
-    banco.create_collection(
-        "eventos",
-        validator={
-            "$jsonSchema": {
-                "bsonType": "object",
-                "required": ["tipo_evento", "status", "tutor_id", "prestador_id"],
                 "properties": {
-                    "tipo_evento": {"enum": ["Passeio", "Hospedagem"]},
-                    "status": {
-                        "enum": [
-                            "Solicitado", "Confirmado", "Em Andamento",
-                            "Concluído", "Cancelado",
-                        ]
-                    },
+                    "servicos_oferecidos": {"bsonType": "array"},
+                    "eventos": schema_eventos,
                 },
             }
         },
@@ -369,7 +371,6 @@ def criar_indices():
 def inserir_documentos():
     banco["prestadores"].insert_many(prestadores)
     banco["tutores"].insert_many(tutores)
-    banco["eventos"].insert_many(eventos)
 
 
 def mostrar_resumo():
@@ -378,11 +379,16 @@ def mostrar_resumo():
     n_servicos = sum(
         len(p.get("servicos_oferecidos", [])) for p in banco["prestadores"].find()
     )
+    n_eventos_tutores = sum(len(t.get("eventos", [])) for t in banco["tutores"].find())
+    n_eventos_prestadores = sum(
+        len(p.get("eventos", [])) for p in banco["prestadores"].find()
+    )
     print(f"  - tutores: {banco['tutores'].count_documents({})}")
     print(f"      pets embutidos: {n_pets}")
+    print(f"      eventos embutidos: {n_eventos_tutores}")
     print(f"  - prestadores: {banco['prestadores'].count_documents({})}")
     print(f"      serviços embutidos: {n_servicos}")
-    print(f"  - eventos: {banco['eventos'].count_documents({})}")
+    print(f"      eventos embutidos: {n_eventos_prestadores}")
 
 
 if __name__ == "__main__":
