@@ -291,7 +291,7 @@ Telas da versão atual, com os dados de exemplo.
 
 ### Tutor
 
-**Meus pets:** os pets do tutor e o formulário para cadastrar outro. Na barra lateral aparece de onde a conta foi carregada (cache do Redis ou MongoDB).
+**Meus pets:** os pets do tutor e o formulário para cadastrar outro.
 
 ![Meus pets](prints/04-tutor-meus-pets.png)
 

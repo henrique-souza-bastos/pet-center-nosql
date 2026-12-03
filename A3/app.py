@@ -10,10 +10,7 @@ FORMATO = "DD/MM/YYYY"
 ESPECIES = ["Cachorro", "Gato", "Outro"]
 PORTES = ["Pequeno", "Médio", "Grande"]
 
-ORIGENS = {
-    "cache": "⚡ Conta carregada do cache (Redis)",
-    "banco": "🗄️ Conta carregada do banco (MongoDB)",
-}
+SEM_CONEXAO = "Não foi possível conectar ao Pet Center. Tente de novo em instantes."
 FUNCIONALIDADES = {
     "POST /login": "Entrar",
     "GET /conta": "Recarregar a conta",
@@ -51,7 +48,7 @@ def buscar(caminho):
         if resposta.status_code == 200:
             return resposta.json()
     except requests.exceptions.ConnectionError:
-        st.error("API offline. Rode 'python -m uvicorn main:app' em outro terminal.")
+        st.error(SEM_CONEXAO)
     return []
 
 
@@ -65,7 +62,7 @@ def enviar(caminho, payload, sucesso="Cadastrado com sucesso!"):
             return True
         st.error(f"Não deu certo: {resposta.json().get('detail')}")
     except requests.exceptions.ConnectionError:
-        st.error("API offline. Rode 'python -m uvicorn main:app' em outro terminal.")
+        st.error(SEM_CONEXAO)
     return False
 
 
@@ -79,7 +76,7 @@ def mudar_status(evento_id, status):
             return True
         st.error(f"Não deu certo: {resposta.json().get('detail')}")
     except requests.exceptions.ConnectionError:
-        st.error("API offline.")
+        st.error(SEM_CONEXAO)
     return False
 
 
@@ -129,7 +126,7 @@ def entrar_na_conta(usuario, senha):
             return True
         st.error(resposta.json().get("detail"))
     except requests.exceptions.ConnectionError:
-        st.error("API offline. Rode 'python -m uvicorn main:app' em outro terminal.")
+        st.error(SEM_CONEXAO)
     return False
 
 
@@ -152,7 +149,7 @@ def carregar_conta():
             sair_da_conta(resposta.json().get("detail"))
         st.error(resposta.json().get("detail"))
     except requests.exceptions.ConnectionError:
-        st.error("API offline. Rode 'python -m uvicorn main:app' em outro terminal.")
+        st.error(SEM_CONEXAO)
     return None
 
 
@@ -258,8 +255,6 @@ if not conta:
 perfil, eu = conta["perfil"], conta["dados"]
 st.sidebar.markdown(f"**{eu['nome']}**")
 st.sidebar.caption(f"@{eu.get('usuario', '')} · {perfil}")
-if conta.get("origem") in ORIGENS:
-    st.sidebar.caption(ORIGENS[conta["origem"]])
 
 
 if perfil == "Tutor":

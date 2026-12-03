@@ -128,6 +128,13 @@ def _redis_fora_do_ar(consequencia):
     )
 
 
+def _login_indisponivel():
+    return HTTPException(
+        status_code=503,
+        detail="O login está indisponível no momento. Tente de novo em instantes.",
+    )
+
+
 def _senha_correta(usuario, senha):
     if usuario == ADMIN_USUARIO:
         return senhas.textos_iguais(senha, ADMIN_SENHA)
@@ -169,7 +176,7 @@ def _usuario_logado(credenciais: Optional[HTTPAuthorizationCredentials] = Depend
     try:
         usuario = cache.usuario_da_sessao(credenciais.credentials)
     except RedisError:
-        raise _redis_fora_do_ar("não é possível confirmar o login agora.")
+        raise _login_indisponivel()
     if not usuario:
         raise HTTPException(status_code=401, detail="Sua sessão expirou. Entre de novo.")
     return usuario
@@ -192,7 +199,7 @@ def entrar(login: Login):
     try:
         token = cache.criar_sessao(usuario)
     except RedisError:
-        raise _redis_fora_do_ar("não é possível entrar agora. Tente de novo em instantes.")
+        raise _login_indisponivel()
     if conta["perfil"] != "Administrador":
         estatisticas.registrar_login(usuario)
     return {**conta, "token": token}
