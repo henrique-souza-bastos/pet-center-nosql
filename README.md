@@ -201,85 +201,20 @@ Streamlit (formulário)  →  FastAPI (API)  →  MongoDB Atlas (banco principal
 | POST | `/tutores/{tutor_id}/pets` | Adiciona um pet **dentro** do tutor |
 | POST | `/prestadores` | Cadastra um prestador |
 | POST | `/prestadores/{prestador_id}/servicos` | Adiciona um serviço **dentro** do prestador |
-| GET | `/servicos` | Vitrine: todos os serviços de todos os prestadores |
+| GET | `/servicos` | Todos os serviços de todos os prestadores |
 | POST | `/eventos` | Tutor solicita um serviço (a API calcula o valor e monta o snapshot) |
 | PATCH | `/eventos/{evento_id}/status` | Prestador aceita (Confirmado) ou recusa (Cancelado) |
 | GET | `/tutores` · `/prestadores` · `/eventos` | Lista o que está cadastrado (eventos aceita filtros `tutor_id`, `prestador_id` e `status`) |
-| GET | `/tutores/{tutor_id}/pets/{pet_id}/servicos-compativeis` | **[A2]** Só os serviços que aceitam o pet, dos mais contratados para os menos |
-| GET | `/prestadores/{prestador_id}/faturamento` | **[A2]** Faturamento do prestador por mês e por tipo de serviço |
-| GET | `/estatisticas` | **[A3]** Painel de uso do sistema, lido das estruturas probabilísticas do Redis (só o administrador) |
-| GET | `/estatisticas/bloom/{usuario}` | **[A3]** Mostra o que o Bloom filter responde para um nome de usuário (só o administrador) |
+| GET | `/tutores/{tutor_id}/pets/{pet_id}/servicos-compativeis` | Só os serviços que aceitam o pet, dos mais contratados para os menos |
+| GET | `/prestadores/{prestador_id}/faturamento` | Faturamento do prestador por mês e por tipo de serviço |
+| GET | `/estatisticas` | Painel de uso do sistema, lido das estruturas probabilísticas do Redis (só o administrador) |
+| GET | `/estatisticas/bloom/{usuario}` | Mostra o que o Bloom filter responde para um nome de usuário (só o administrador) |
 
----
+### Consultas com pipeline de agregação
 
-## 📦 Entregas
+Um **pipeline de agregação** é uma "linha de montagem" dentro do MongoDB: os documentos passam por etapas em sequência (filtrar, abrir arrays, calcular, agrupar, ordenar) e a saída de uma etapa é a entrada da próxima. O trabalho é feito pelo banco, não pelo Python. Nenhuma consulta usa `$lookup`: tudo sai da coleção `prestadores`, onde catálogo e eventos já estão embutidos.
 
-| Atividade | Descrição | Onde está |
-|---|---|---|
-| A0 | Descrição do sistema | Este README |
-| A1 | Criação do banco, das coleções e de documentos de exemplo no MongoDB Atlas, mais a API e o formulário de cadastro | Pasta [`A1`](A1) |
-| A2 | Duas funcionalidades novas com **pipelines de agregação** bem diferentes: serviços compatíveis com o pet e painel de faturamento | Pasta [`A2`](A2) · [detalhes](#-a2--pipelines-de-agregação) |
-| A3 | **Redis**: cache de login e estatísticas de uso com estruturas probabilísticas (Bloom filter, HyperLogLog e Count-min sketch) | Pasta [`A3`](A3) · [detalhes](#-a3--redis-cache-de-login-e-estatísticas-de-uso) |
-
-### Como executar a A1
-
-1. Instale as dependências:
-   ```bash
-   pip install -r A1/requirements.txt
-   ```
-2. Copie `A1/.env.exemplo` para `A1/.env` e preencha `MONGO_URI` com a connection string do cluster no MongoDB Atlas.
-3. Entre na pasta da entrega:
-   ```bash
-   cd A1
-   ```
-4. **Crie o banco, as coleções e os documentos de exemplo:**
-   ```bash
-   python criar_banco.py
-   ```
-   Cria `tutores`, `prestadores` e `eventos` com dados fictícios. A cada execução, as coleções são apagadas e recriadas.
-5. **Suba a API** (deixe este terminal aberto):
-   ```bash
-   uvicorn main:app --reload
-   ```
-   Teste pelo navegador em `http://localhost:8000/docs`.
-6. **Abra o formulário** (em outro terminal, com a API no ar):
-   ```bash
-   streamlit run app.py
-   ```
-
-> Para o professor avaliar: basta ler o código e o modelo de dados acima. Para rodar, use uma conta própria do MongoDB Atlas (preenchendo o `.env` conforme o `.env.exemplo`) e siga os passos acima.
-
-| Arquivo | Conteúdo |
-|---|---|
-| `A1/database.py` | Conexão com o MongoDB Atlas (lê a `MONGO_URI` do `.env`) |
-| `A1/modelos.py` | Modelos Pydantic das 3 coleções |
-| `A1/criar_banco.py` | Criação das coleções e inserção dos documentos de exemplo |
-| `A1/main.py` | API FastAPI com as rotas e a montagem do snapshot |
-| `A1/app.py` | Formulário web (Streamlit) de cadastro |
-| `A1/requirements.txt` | Bibliotecas Python necessárias |
-| `A1/.env.exemplo` | Modelo do arquivo de configuração da conexão |
-
----
-
-## 🧮 A2 — Pipelines de agregação
-
-**Enunciado:** implementar 2 funcionalidades úteis para o sistema, com pipelines bem diferentes.
-
-Um **pipeline de agregação** é uma "linha de montagem" dentro do MongoDB: os documentos de uma coleção passam por etapas em sequência (filtrar, abrir arrays, calcular, agrupar, ordenar) e a saída de uma etapa é a entrada da próxima. O trabalho é feito pelo banco, não pelo Python.
-
-Os dois pipelines estão no arquivo [`A2/consultas.py`](A2/consultas.py).
-
-| | Funcionalidade 1 | Funcionalidade 2 |
-|---|---|---|
-| **O que é** | Serviços compatíveis com o meu pet | Painel de faturamento |
-| **Para quem** | Tutor | Prestador |
-| **Coleção de partida** | `prestadores` | `prestadores` |
-| **Ideia central** | Abrir o catálogo, filtrar e **contar** os eventos de cada serviço | Abrir os eventos e **agrupar** totais por período |
-| **Etapas** | `$unwind` → `$match` → `$addFields` (`$filter` + `$size`) → `$sort` → `$project` | `$match` → `$unwind` → `$match` → `$group` → `$sort` → `$project` |
-
-### Funcionalidade 1 — Serviços compatíveis com o meu pet
-
-**Problema que resolve:** na A1 o tutor via a vitrine inteira e só descobria que o pet não era aceito quando a API recusava o pedido. Agora ele escolhe o pet e vê **apenas** os serviços que o aceitam, começando pelos mais contratados.
+**Serviços compatíveis com o pet** (tutor, aba *Para o meu pet*): o tutor escolhe o pet e vê só os serviços que o aceitam, dos mais contratados para os menos.
 
 | Etapa | O que faz |
 |---|---|
@@ -287,11 +222,9 @@ Os dois pipelines estão no arquivo [`A2/consultas.py`](A2/consultas.py).
 | `$match` | Mantém só os serviços que aceitam a espécie e o porte do pet e, se o pet tem alergia/doença, só os que aceitam essa condição |
 | `$addFields` | Cria o campo `vezes_contratado`: o `$filter` separa, nos eventos do próprio prestador, os **concluídos** daquele serviço, e o `$size` conta quantos são |
 | `$sort` | Mais contratados primeiro; no empate, o mais barato |
-| `$project` | Monta a resposta no mesmo formato da vitrine `/servicos` |
+| `$project` | Monta a resposta com os dados do serviço e do prestador |
 
-### Funcionalidade 2 — Painel de faturamento
-
-**Problema que resolve:** o prestador só enxergava a lista de eventos, sem nenhum resumo. Agora vê quanto faturou em cada mês, separado por tipo de serviço, com quantidade e ticket médio (valor médio por serviço).
+**Faturamento** (prestador, aba *Faturamento*): quanto o prestador faturou em cada mês, por tipo de serviço, com quantidade e ticket médio (valor médio por serviço).
 
 | Etapa | O que faz |
 |---|---|
@@ -302,51 +235,9 @@ Os dois pipelines estão no arquivo [`A2/consultas.py`](A2/consultas.py).
 | `$sort` | Ordem cronológica e, dentro do mês, por tipo |
 | `$project` | Organiza os campos da resposta e arredonda o ticket médio |
 
-### O que é novo na A2
+### Redis: login, cache e estatísticas de uso
 
-A pasta `A2` é uma cópia da `A1` com as novidades listadas abaixo.
-
-| Arquivo | O que mudou |
-|---|---|
-| `A2/consultas.py` | **Arquivo novo.** Os dois pipelines de agregação, comentados etapa por etapa |
-| `A2/main.py` | As duas rotas novas, no fim do arquivo |
-| `A2/app.py` | Abas novas **"Para o meu pet"** (tutor) e **"Faturamento"** (prestador) |
-| `A2/criar_banco.py` | Dados extras: mais 1 prestador, 1 tutor e 17 eventos em vários meses, para as agregações terem o que mostrar |
-| `A2/database.py`, `A2/modelos.py`, `A2/requirements.txt`, `A2/.env.exemplo` | Iguais aos da A1 |
-
-### Como executar a A2
-
-Os passos são os mesmos da A1, trocando a pasta:
-
-1. Copie `A2/.env.exemplo` para `A2/.env` e preencha `MONGO_URI` (pode ser a mesma da A1).
-2. Entre na pasta:
-   ```bash
-   cd A2
-   ```
-3. Recrie o banco com os dados extras:
-   ```bash
-   python criar_banco.py
-   ```
-4. Suba a API (deixe este terminal aberto):
-   ```bash
-   python -m uvicorn main:app --reload
-   ```
-5. Em outro terminal, abra a tela:
-   ```bash
-   python -m streamlit run app.py
-   ```
-
-**Onde ver na tela:** entre com um usuário de tutor (ex.: `ana.souza`) → aba *Para o meu pet*; entre com um usuário de prestador (ex.: `patas.cia`) → aba *Faturamento*. As rotas também podem ser testadas em `http://localhost:8000/docs`.
-
----
-
-## 🧠 A3 — Redis: cache de login e estatísticas de uso
-
-**Enunciado:** usar Redis para implementar um sistema de cache de login de usuário e estatísticas de uso do sistema com estruturas de dados probabilísticas (por exemplo, Bloom filter, HyperLogLog e Count-min sketch).
-
-O **Redis** é um banco NoSQL do tipo **chave-valor** que guarda tudo na memória, por isso responde muito rápido. No Pet Center ele trabalha **ao lado** do MongoDB, que continua sendo o banco principal: o Redis guarda quem está logado (as sessões), o que precisa ser lido muitas vezes (o cache das contas) e o que só precisa ser contado (as estatísticas de uso).
-
-### Cache de login
+O **Redis** é um banco NoSQL do tipo **chave-valor** que guarda tudo na memória, por isso responde muito rápido. Ele trabalha **ao lado** do MongoDB, que continua sendo o banco principal: o Redis guarda quem está logado (as sessões), o que precisa ser lido muitas vezes (o cache das contas) e o que só precisa ser contado (as estatísticas de uso).
 
 O login tem duas partes: **entrar** (uma vez, com usuário e senha) e **continuar logado** (a cada clique, porque a tela do Streamlit pede os dados da conta de novo sempre que é atualizada).
 
@@ -364,13 +255,9 @@ A cada clique (a tela envia o token)
 ```
 
 - **Senha:** o MongoDB guarda só o `senha_hash`, um resumo embaralhado da senha (PBKDF2 com SHA-256 e um "sal" aleatório por conta), do qual não dá para voltar à senha original. O hash nunca sai da API nem vai para o cache.
-- **Sessão:** cada uso renova a validade de 4 horas (`GETEX`); o botão Sair apaga a chave da sessão. Sem o Redis, ninguém consegue entrar.
-
-- O cache guarda a conta **sem os eventos** (os agendamentos são lidos por outra rota). Assim, aceitar ou recusar uma solicitação não deixa o cache desatualizado.
-- Quando a conta muda (novo pet ou novo serviço), a API **apaga** a chave do cache, e a próxima leitura busca a versão nova no MongoDB.
-- Se o Redis cair, quem já tem a conta aberta perde a sessão, porque as sessões ficam no Redis; o cache e as estatísticas simplesmente deixam de ser usados.
-
-### Estruturas probabilísticas
+- **Sessão:** cada uso renova a validade de 4 horas (`GETEX`); o botão Sair apaga a chave da sessão.
+- **Cache:** guarda a conta **sem os eventos** (os agendamentos são lidos por outra rota), então aceitar ou recusar uma solicitação não deixa o cache desatualizado. Quando a conta muda (novo pet ou novo serviço), a API apaga a chave e a próxima leitura busca a versão nova no MongoDB.
+- **Se o Redis cair:** ninguém consegue entrar, porque as sessões ficam nele; o cache e as estatísticas deixam de ser usados.
 
 Uma estrutura **probabilística** responde com uma pequena margem de erro conhecida e, em troca, gasta pouquíssima memória, não importa quantos itens receba.
 
@@ -380,32 +267,120 @@ Uma estrutura **probabilística** responde com uma pequena margem de erro conhec
 | **HyperLogLog** (`petcenter:unicos:AAAA-MM-DD`) | "Quantos itens **diferentes** apareceram?" | Usuários únicos por dia. Juntando as chaves de vários dias (`PFCOUNT` com várias chaves), sai o total de usuários diferentes da semana e do mês | 0,81%, com no máximo 12 KB por dia |
 | **Count-min sketch** (`petcenter:cms:rotas` e `petcenter:cms:logins`) | "Quantas **vezes** cada item apareceu?" | Requisições por funcionalidade (cada rota da API) e logins por usuário | Pode contar a mais, nunca a menos (0,1% do total) |
 
-Além delas, contadores simples (`INCR`) registram os logins, os acertos e as falhas do cache e as consultas ao MongoDB evitadas pelo Bloom filter.
+Além delas, contadores simples (`INCR`) registram os logins, os acertos e as falhas do cache e as consultas ao MongoDB evitadas pelo Bloom filter. Tudo isso aparece no painel do administrador.
 
-**Onde ver na tela:** entre com o usuário `admin` e a senha do `.env`. O painel tem as abas *Uso do sistema* (usuários únicos, funcionalidades mais usadas e logins por usuário), *Cache de login* (taxa de acerto), *Estruturas no Redis* (memória ocupada por cada estrutura) e *Testar Bloom filter*. Na barra lateral de qualquer conta aparece de onde ela foi carregada (cache ou MongoDB).
+---
 
-| Arquivo | Conteúdo |
-|---|---|
-| `A3/database.py` | Conexão com o MongoDB Atlas e com o Redis Cloud |
-| `A3/senhas.py` | Geração e conferência do hash das senhas |
-| `A3/cache.py` | Sessões de login, cache das contas e Bloom filter de usuários |
-| `A3/estatisticas.py` | HyperLogLog, Count-min sketch, contadores e montagem do painel |
-| `A3/main.py` | Rotas de login com senha e sessão, contagem de cada requisição e rotas do painel |
-| `A3/app.py` | Tela, com a área do administrador |
-| `A3/criar_banco.py` | Recria as coleções no MongoDB (usuários de exemplo com a senha `pet123`) e prepara o Redis (Bloom filter com os usuários de exemplo, sessões e estatísticas zeradas) |
+## 📸 Telas do sistema
 
-### Como executar a A3
+Telas da versão atual, com os dados de exemplo.
 
-1. Crie um banco gratuito no [Redis Cloud](https://redis.io/try-free/) e copie o endereço público e a senha do usuário `default`.
-2. Copie `A3/.env.exemplo` para `A3/.env` e preencha `MONGO_URI`, `REDIS_URL`, `ADMIN_SENHA` (a senha do administrador) e, se quiser outro nome para ele, `ADMIN_USUARIO`.
-3. Instale as dependências e entre na pasta:
+### Entrada no sistema
+
+**Tela inicial:** só as opções de entrar ou criar conta.
+
+![Tela inicial](prints/01-inicio.png)
+
+**Entrar:** usuário e senha.
+
+![Entrar](prints/02-entrar.png)
+
+**Criar conta:** a pessoa escolhe se é tutor ou prestador e define usuário e senha.
+
+![Criar conta](prints/03-criar-conta.png)
+
+### Tutor
+
+**Meus pets:** os pets do tutor e o formulário para cadastrar outro. Na barra lateral aparece de onde a conta foi carregada (cache do Redis ou MongoDB).
+
+![Meus pets](prints/04-tutor-meus-pets.png)
+
+**Para o meu pet:** o tutor escolhe o pet, vê só os serviços compatíveis com ele (dos mais contratados para os menos) e solicita um deles escolhendo a data.
+
+![Para o meu pet](prints/05-tutor-para-o-meu-pet.png)
+
+**Meus agendamentos:** todos os serviços solicitados e a situação de cada um.
+
+![Meus agendamentos](prints/06-tutor-meus-agendamentos.png)
+
+### Prestador
+
+**Meus serviços:** o catálogo do prestador e o formulário para cadastrar outro serviço.
+
+![Meus serviços](prints/07-prestador-meus-servicos.png)
+
+**Solicitações:** os pedidos pendentes, para aceitar ou recusar.
+
+![Solicitações](prints/08-prestador-solicitacoes.png)
+
+**Minha agenda:** os serviços confirmados, em andamento, concluídos e cancelados.
+
+![Minha agenda](prints/09-prestador-minha-agenda.png)
+
+**Faturamento:** quanto o prestador faturou por mês e por tipo de serviço.
+
+![Faturamento](prints/10-prestador-faturamento.png)
+
+### Administrador
+
+**Uso do sistema:** usuários únicos por dia (HyperLogLog), funcionalidades mais usadas e logins por usuário (Count-min sketch).
+
+![Uso do sistema](prints/11-admin-uso-do-sistema.png)
+
+**Cache de login:** taxa de acerto do cache e consultas ao MongoDB evitadas pelo Bloom filter.
+
+![Cache de login](prints/12-admin-cache-de-login.png)
+
+**Estruturas no Redis:** memória ocupada e margem de erro de cada estrutura.
+
+![Estruturas no Redis](prints/13-admin-estruturas-no-redis.png)
+
+**Testar Bloom filter:** mostra o que o Bloom filter responde para um nome de usuário.
+
+![Testar Bloom filter](prints/14-admin-testar-bloom-filter.png)
+
+---
+
+## ▶️ Como executar cada atividade
+
+Cada atividade tem sua pasta, e todas usam o **mesmo banco** no MongoDB Atlas. Rode sempre o `criar_banco.py` da atividade que for testar.
+
+### A1
+
+1. Instale as dependências:
    ```bash
-   pip install -r A3/requirements.txt
+   pip install -r A1/requirements.txt
    ```
+2. Copie `A1/.env.exemplo` para `A1/.env` e preencha `MONGO_URI` com a connection string do cluster no MongoDB Atlas.
+3. Entre na pasta:
    ```bash
-   cd A3
+   cd A1
    ```
-4. Recrie o banco e prepare o Redis:
+4. Crie o banco, as coleções e os documentos de exemplo (as coleções são apagadas e recriadas):
+   ```bash
+   python criar_banco.py
+   ```
+5. Suba a API (deixe este terminal aberto; as rotas ficam em `http://localhost:8000/docs`):
+   ```bash
+   python -m uvicorn main:app --reload
+   ```
+6. Em outro terminal, dentro da pasta `A1`, abra a tela:
+   ```bash
+   python -m streamlit run app.py
+   ```
+
+### A2
+
+1. Instale as dependências:
+   ```bash
+   pip install -r A2/requirements.txt
+   ```
+2. Copie `A2/.env.exemplo` para `A2/.env` e preencha `MONGO_URI`.
+3. Entre na pasta:
+   ```bash
+   cd A2
+   ```
+4. Recrie o banco com os dados de exemplo:
    ```bash
    python criar_banco.py
    ```
@@ -413,7 +388,34 @@ Além delas, contadores simples (`INCR`) registram os logins, os acertos e as fa
    ```bash
    python -m uvicorn main:app --reload
    ```
-6. Em outro terminal, abra a tela:
+6. Em outro terminal, dentro da pasta `A2`, abra a tela:
    ```bash
    python -m streamlit run app.py
    ```
+7. Entre com um usuário de exemplo, como `ana.souza` (tutor) ou `patas.cia` (prestador).
+
+### A3
+
+1. Crie um banco gratuito no [Redis Cloud](https://redis.io/try-free/) e copie o endereço público e a senha do usuário `default`.
+2. Instale as dependências:
+   ```bash
+   pip install -r A3/requirements.txt
+   ```
+3. Copie `A3/.env.exemplo` para `A3/.env` e preencha `MONGO_URI`, `REDIS_URL`, `ADMIN_SENHA` (a senha do administrador) e, se quiser outro nome para ele, `ADMIN_USUARIO`.
+4. Entre na pasta:
+   ```bash
+   cd A3
+   ```
+5. Recrie o banco e prepare o Redis:
+   ```bash
+   python criar_banco.py
+   ```
+6. Suba a API (deixe este terminal aberto):
+   ```bash
+   python -m uvicorn main:app --reload
+   ```
+7. Em outro terminal, dentro da pasta `A3`, abra a tela:
+   ```bash
+   python -m streamlit run app.py
+   ```
+8. Entre com um usuário de exemplo (`ana.souza`, `patas.cia`...), todos com a senha `pet123`, ou com `admin` e a senha definida no `.env`.
