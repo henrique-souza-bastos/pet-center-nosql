@@ -1,6 +1,6 @@
 # 🐾 Pet Center
 
-**App de passeadores e hospedagem pet com banco de dados NoSQL (MongoDB)**
+**App de passeadores e hospedagem pet com bancos de dados NoSQL (MongoDB, Redis e Neo4j)**
 
 Projeto da disciplina de Banco de Dados NoSQL · Gestão da Informação · UFU/FAGEN
 Autores: Henrique Souza e Yuri Cainã
@@ -29,6 +29,9 @@ Cada contratação vira um evento com status (Solicitado → Confirmado → Em A
 📜 **Histórico rápido**
 Cada evento guarda um *snapshot* com os nomes do tutor, do prestador e dos pets, para listar o histórico sem consultar as outras coleções.
 
+💡 **Recomendações para o pet**
+O sistema sugere serviços que outros pets contrataram depois de usar os mesmos serviços que o seu, sempre respeitando o que é compatível com ele.
+
 ---
 
 ## 👥 Como o sistema funciona (perfis)
@@ -39,9 +42,9 @@ O app não deixa qualquer pessoa cadastrar qualquer coisa: cada perfil só enxer
 
 | Perfil | O que pode fazer |
 |---|---|
-| **Tutor** | Criar sua conta, cadastrar **seus** pets, escolher um pet e ver só os serviços compatíveis com ele, **solicitar** um desses serviços escolhendo a data (e, na hospedagem, quantas diárias) e acompanhar seus agendamentos. Na tela, as abas são *Meus pets*, *Para o meu pet* e *Meus agendamentos* |
+| **Tutor** | Criar sua conta, cadastrar **seus** pets, escolher um pet e ver só os serviços compatíveis com ele (com as **recomendações** para aquele pet), **solicitar** um desses serviços escolhendo a data (e, na hospedagem, quantas diárias) e acompanhar seus agendamentos. Na tela, as abas são *Meus pets*, *Para o meu pet* e *Meus agendamentos* |
 | **Prestador** | Criar sua conta, montar seu **catálogo de serviços** e **aceitar ou recusar** as solicitações que recebe |
-| **Administrador** | Acompanhar o **uso do sistema**: usuários únicos por dia, funcionalidades mais usadas, logins por usuário e desempenho do cache de login. Não é uma conta do banco: o usuário e a senha vêm da configuração (`ADMIN_USUARIO` e `ADMIN_SENHA`) e ninguém pode se cadastrar com esse nome |
+| **Administrador** | Acompanhar o **uso do sistema** (usuários únicos por dia, funcionalidades mais usadas, logins por usuário e desempenho do cache de login) e o **grafo de atendimentos**, com os prestadores e serviços mais centrais. Não é uma conta do banco: o usuário e a senha vêm da configuração (`ADMIN_USUARIO` e `ADMIN_SENHA`) e ninguém pode se cadastrar com esse nome |
 
 **Fluxo de um agendamento:**
 
@@ -181,11 +184,14 @@ Cada item do array `eventos` é um agendamento. O mesmo evento aparece no tutor 
 ```
 Streamlit (formulário)  →  FastAPI (API)  →  MongoDB Atlas (banco principal)
         app.py                main.py      ↘  Redis Cloud (cache e estatísticas)
-                                              cache.py · estatisticas.py
+                                           │    cache.py · estatisticas.py
+                                           ↘  Neo4j AuraDB (grafo de atendimentos)
+                                                grafo.py
 ```
 
 - **MongoDB Atlas** — banco NoSQL orientado a documentos, hospedado na nuvem.
 - **Redis Cloud** — banco NoSQL chave-valor em memória: guarda as sessões de login, o cache das contas e as estatísticas de uso.
+- **Neo4j AuraDB** — banco NoSQL de grafos, hospedado na nuvem: guarda quem tem qual pet, quem oferece qual serviço e quais serviços cada pet contratou, para as recomendações e a análise de centralidade.
 - **Python + PyMongo** — linguagem e biblioteca que conectam a aplicação ao banco.
 - **FastAPI + Pydantic** — a API que recebe os cadastros e valida os dados antes de gravar.
 - **Streamlit** — a tela de formulário para cadastrar sem precisar escrever código.
@@ -206,9 +212,11 @@ Streamlit (formulário)  →  FastAPI (API)  →  MongoDB Atlas (banco principal
 | PATCH | `/eventos/{evento_id}/status` | Prestador aceita (Confirmado) ou recusa (Cancelado) |
 | GET | `/tutores` · `/prestadores` · `/eventos` | Lista o que está cadastrado (eventos aceita filtros `tutor_id`, `prestador_id` e `status`) |
 | GET | `/tutores/{tutor_id}/pets/{pet_id}/servicos-compativeis` | Só os serviços que aceitam o pet, dos mais contratados para os menos |
+| GET | `/tutores/{tutor_id}/pets/{pet_id}/recomendacoes` | Até 3 serviços recomendados para o pet, calculados no grafo do Neo4j |
 | GET | `/prestadores/{prestador_id}/faturamento` | Faturamento do prestador por mês e por tipo de serviço |
 | GET | `/estatisticas` | Painel de uso do sistema, lido das estruturas probabilísticas do Redis (só o administrador) |
 | GET | `/estatisticas/bloom/{usuario}` | Mostra o que o Bloom filter responde para um nome de usuário (só o administrador) |
+| GET | `/estatisticas/grafo` | Contagens, desenho e centralidade do grafo no Neo4j (só o administrador) |
 
 ### Consultas com pipeline de agregação
 
@@ -269,6 +277,59 @@ Uma estrutura **probabilística** responde com uma pequena margem de erro conhec
 
 Além delas, contadores simples (`INCR`) registram os logins, os acertos e as falhas do cache e as consultas ao MongoDB evitadas pelo Bloom filter. Tudo isso aparece no painel do administrador.
 
+### Neo4j: grafo de atendimentos
+
+O **Neo4j** é um banco NoSQL de **grafos**: em vez de documentos ou chaves, ele guarda **nós** (as "coisas") ligados por **relacionamentos** (as "setas" entre elas), e os dois podem ter propriedades. Ele é bom para perguntas sobre conexões, como "quem se parece com quem" ou "quem atende mais gente diferente". No MongoDB, essas perguntas exigiriam juntar coleções com `$lookup`. As consultas são escritas em **Cypher**, a linguagem do Neo4j, que descreve o caminho procurado com desenhos como `(pet)-[:CONTRATOU]->(servico)`.
+
+| Nó | Propriedades |
+|---|---|
+| `Tutor` | `id`, `usuario`, `nome` |
+| `Pet` | `id`, `nome`, `especie`, `porte`, `possui_alergia` |
+| `Prestador` | `id`, `usuario`, `nome` |
+| `Servico` | `id`, `tipo`, `descricao`, `valor`, `especies_aceitas`, `portes_aceitos`, `aceita_alergia` |
+
+| Relacionamento | Significado |
+|---|---|
+| `(Tutor)-[:TEM]->(Pet)` | o tutor é dono do pet |
+| `(Prestador)-[:OFERECE]->(Servico)` | o serviço faz parte do catálogo do prestador |
+| `(Pet)-[:CONTRATOU {evento_id, data, valor_total}]->(Servico)` | um relacionamento para cada atendimento **concluído** daquele pet |
+
+```
+(Ana Souza) -TEM-> (Mia) -CONTRATOU-> (Hospedagem até 10 diárias) <-OFERECE- (Casa do Pet Feliz)
+                                                ↑
+(Carla Mendes) -TEM-> (Luna) -CONTRATOU---------┘
+                         └-CONTRATOU-> (Hospedagem até 5 diárias) <-OFERECE- (Patas & Cia)
+```
+
+- O `id` de cada nó é o mesmo `_id`, `pet_id` ou `servico_id` do MongoDB, e uma restrição de unicidade impede nós repetidos.
+- O **MongoDB continua sendo o banco principal**. O grafo é montado a partir dele quando o banco é criado e cada vez que a API sobe, e a API o atualiza a cada novo tutor, pet, prestador ou serviço e a cada mudança de status: um atendimento que vira "Concluído" ganha seu `CONTRATOU`, e um que deixa de ser perde.
+- **Se o Neo4j cair:** o resto do sistema funciona normalmente; só as recomendações e a aba do grafo ficam indisponíveis, e o grafo se acerta na próxima vez que a API subir.
+
+**Recomendação para o pet** (tutor, aba *Para o meu pet*). É uma **filtragem colaborativa**, a mesma ideia do "quem comprou isto também comprou" das lojas:
+
+```
+(Mia)-[:CONTRATOU]->(serviço em comum)<-[:CONTRATOU]-(outro pet)-[:CONTRATOU]->(sugestão)<-[:OFERECE]-(prestador)
+```
+
+| Passo | O que faz |
+|---|---|
+| 1. Caminho | Parte do pet, vai até cada serviço que ele contratou, volta para os outros pets que contrataram o mesmo serviço e segue para os outros serviços desses pets |
+| 2. Filtro | Descarta o que o pet já contratou e o que não é compatível com ele (espécie, porte e alergia/doença), conferido no próprio Cypher |
+| 3. Contagem | Agrupa por serviço e conta quantos pets diferentes levam até ele |
+| 4. Ordem | Mais pets em comum primeiro; no empate, o mais barato. Mostra até 3 |
+
+Com os dados de exemplo, a Mia recebe a **hospedagem da Patas & Cia**, porque a Luna também usou a Casa do Pet Feliz e depois contratou essa hospedagem. O Rex não recebe nenhuma: ele já usou os dois serviços compatíveis com ele.
+
+**Centralidade de grau** (administrador, aba *Grafo no Neo4j*). O **grau** de um nó é quantas ligações ele tem. Aqui, ele conta quantos **pets diferentes** chegam a cada prestador e a cada serviço pelo `CONTRATOU`, ao lado do total de atendimentos:
+
+| Prestador | Pets diferentes (grau) | Tutores diferentes | Atendimentos concluídos |
+|---|---|---|---|
+| Casa do Pet Feliz | 4 | 3 | 4 |
+| Patas & Cia | 4 | 3 | 4 |
+| João Passeios | 3 | 3 | 6 |
+
+O João Passeios é quem mais atende, mas sempre os mesmos pets (clientes que voltam). A Casa do Pet Feliz e a Patas & Cia alcançam mais pets diferentes, por isso são os nós mais centrais do grafo.
+
 ---
 
 ## 📸 Telas do sistema
@@ -298,6 +359,10 @@ Telas da versão atual, com os dados de exemplo.
 **Para o meu pet:** o tutor escolhe o pet, vê só os serviços compatíveis com ele (dos mais contratados para os menos) e solicita um deles escolhendo a data.
 
 ![Para o meu pet](prints/05-tutor-para-o-meu-pet.png)
+
+**Recomendados para o pet:** na mesma aba, os serviços que outros pets contrataram depois de usar os mesmos serviços que o Thor.
+
+![Recomendados para o pet](prints/15-tutor-recomendados.png)
 
 **Meus agendamentos:** todos os serviços solicitados e a situação de cada um.
 
@@ -338,6 +403,10 @@ Telas da versão atual, com os dados de exemplo.
 **Testar Bloom filter:** mostra o que o Bloom filter responde para um nome de usuário.
 
 ![Testar Bloom filter](prints/14-admin-testar-bloom-filter.png)
+
+**Grafo no Neo4j:** quantidade de nós e relacionamentos, o desenho do grafo e a centralidade de grau dos prestadores e dos serviços.
+
+![Grafo no Neo4j](prints/16-admin-grafo-no-neo4j.png)
 
 ---
 
@@ -419,3 +488,31 @@ Cada atividade tem sua pasta, e todas usam o **mesmo banco** no MongoDB Atlas. R
    python -m streamlit run app.py
    ```
 8. Entre com um usuário de exemplo (`ana.souza`, `patas.cia`...), todos com a senha `pet123`, ou com `admin` e a senha definida no `.env`.
+
+### A4
+
+1. Crie uma instância gratuita **AuraDB Free** no [console do Neo4j](https://console.neo4j.io) e baixe o arquivo de credenciais que aparece ao criá-la (a senha só é mostrada nessa hora).
+2. Instale as dependências:
+   ```bash
+   pip install -r A4/requirements.txt
+   ```
+3. Copie `A4/.env.exemplo` para `A4/.env` e preencha `MONGO_URI`, `REDIS_URL`, `ADMIN_SENHA` e as linhas `NEO4J_URI`, `NEO4J_USERNAME` e `NEO4J_PASSWORD`, copiadas do arquivo de credenciais do Aura.
+4. Entre na pasta:
+   ```bash
+   cd A4
+   ```
+5. Recrie o banco, prepare o Redis e monte o grafo no Neo4j (o resumo deve mostrar 16 nós e 24 relacionamentos):
+   ```bash
+   python criar_banco.py
+   ```
+6. Suba a API (deixe este terminal aberto):
+   ```bash
+   python -m uvicorn main:app --reload
+   ```
+7. Em outro terminal, dentro da pasta `A4`, abra a tela:
+   ```bash
+   python -m streamlit run app.py
+   ```
+8. Entre como `ana.souza` (senha `pet123`) e, na aba *Para o meu pet*, escolha a Mia para ver a recomendação. Entre como `admin` para ver a aba *Grafo no Neo4j*.
+
+> O AuraDB Free pausa depois de 3 dias sem uso. Se a API avisar que o Neo4j está indisponível, retome a instância no console do Neo4j.
