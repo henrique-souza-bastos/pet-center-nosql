@@ -5,7 +5,7 @@
 Projeto da disciplina de Banco de Dados NoSQL · Gestão da Informação · UFU/FAGEN
 Autores: Henrique Souza e Yuri Cainã
 
----
+--------------------------------------------------------------------------------------------------------------------------------
 
 ## 🚀 Visão Geral
 
